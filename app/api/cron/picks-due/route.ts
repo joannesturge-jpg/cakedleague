@@ -9,7 +9,9 @@ import { formatNextDueDate } from "@/lib/leagues";
 // reminder the calendar day before a league's due day, which lands within
 // about a day of the deadline for members who opted in, both at the account
 // level (User.notifyPicksDue) and for this specific league
-// (LeagueMember.notifyPicksDue).
+// (LeagueMember.notifyPicksDue). isActive: true skips a league whose
+// season has ended — it's just an admin-facing status flag otherwise,
+// but the picks-due reminder has no other way to know a show is done.
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) {
@@ -22,7 +24,7 @@ export async function GET(request: Request) {
     .toUpperCase();
 
   const leaguesMatchingDay = await prisma.league.findMany({
-    where: { dueDay: tomorrow, deletedAt: null },
+    where: { dueDay: tomorrow, deletedAt: null, isActive: true },
     include: {
       members: {
         where: { notifyPicksDue: true },
