@@ -12,10 +12,20 @@ import { formatNextDueDate } from "@/lib/leagues";
 // (LeagueMember.notifyPicksDue). isActive: true skips a league whose
 // season has ended — it's just an admin-facing status flag otherwise,
 // but the picks-due reminder has no other way to know a show is done.
+// Disabled across every template, per Joanne — no cron entry calls this
+// anymore (see vercel.json), and this early return keeps it a no-op even
+// if something still hits the URL directly. Remove it to turn reminders
+// back on.
+const DISABLED = true;
+
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "Not authorized" }, { status: 401 });
+  }
+
+  if (DISABLED) {
+    return NextResponse.json({ ok: true, disabled: true, emailsSent: 0 });
   }
 
   const tomorrowDate = new Date(Date.now() + 24 * 60 * 60 * 1000);
