@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #14161a; --field: #22262d; --line: #59616e; --text: #f4f5f7;
+    --soft: #b3bac5; --go: #5fe0a0; --go-text: #06231a; --bad: #ff9c92;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.4 system-ui, -apple-system, Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 26px; margin: 0 0 16px; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  label { display: block; font-weight: 600; margin: 18px 0 6px; }
+  label span { font-weight: 400; color: var(--soft); }
+  input, textarea {
+    display: block; width: 100%; min-height: 54px; padding: 13px 14px; font: inherit; font-size: 18px;
+    color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 12px;
+    -webkit-appearance: none; appearance: none;
+  }
+  textarea { min-height: 84px; resize: vertical; }
+  input[aria-invalid=true] { border: 2px solid var(--bad); }
+  .money { position: relative; }
+  .money b { position: absolute; left: 15px; top: 14px; font-size: 18px; color: var(--soft); }
+  .money input { padding-left: 34px; }
+  button {
+    width: 100%; min-height: 58px; padding: 12px; font: inherit; font-size: 18px; font-weight: 650;
+    color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 14px; cursor: pointer;
+    touch-action: manipulation;
+  }
+  button.go { min-height: 64px; margin-top: 16px; font-size: 20px; color: var(--go-text); background: var(--go); border-color: var(--go); }
+  button:disabled, fieldset:disabled { opacity: .6; }
+  :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #previews { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  #previews:empty { display: none; }
+  .shot { position: relative; aspect-ratio: 3/4; border-radius: 12px; overflow: hidden; background: var(--field); }
+  .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shot button { position: absolute; top: 0; right: 0; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 0 0 0 12px; background: #000c; color: #fff; font-size: 24px; }
+  .message { margin: 16px 0 0; min-height: 24px; color: var(--bad); font-weight: 600; }
+  .message:empty { min-height: 0; margin: 0; }
+  .message.info { color: var(--soft); }
+  #done { text-align: center; padding-top: 18vh; }
+  #done div { font-size: 72px; line-height: 1; color: var(--go); }
+  #done h1 { font-size: 34px; margin: 12px 0 4px; }
+  #done p { color: var(--soft); margin: 0 0 28px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <form id="pinScreen" novalidate>
+    <h1>Receipts</h1>
+    <label for="pin">Enter your PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
+    <p id="pinMessage" class="message" role="alert"></p>
+    <button id="pinButton" class="go" type="submit">Continue</button>
+  </form>
+
+  <form id="formScreen" novalidate hidden>
+    <h1>New receipt</h1>
+    <fieldset id="fields">
+      <div class="pair">
+        <button type="button" id="takePhoto">Take photo</button>
+        <button type="button" id="choosePhotos">Choose photos</button>
+      </div>
+      <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+      <input id="library" type="file" accept="image/*" multiple hidden>
+      <div id="previews"></div>
+      <label for="expense">Expense name</label>
+      <input id="expense" maxlength="100" autocomplete="off" autocapitalize="words" enterkeyhint="next">
+      <label for="business">Business name</label>
+      <input id="business" maxlength="100" autocomplete="off" autocapitalize="words" enterkeyhint="next">
+      <label for="amount">Amount</label>
+      <div class="money"><b aria-hidden="true">$</b><input id="amount" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
+      <label for="date">Date</label>
+      <input id="date" type="date">
+      <label for="notes">Notes <span>(optional)</span></label>
+      <textarea id="notes" maxlength="1000"></textarea>
+    </fieldset>
+    <p id="message" class="message" role="alert"></p>
+    <button id="save" class="go" type="submit">Save receipt</button>
+  </form>
+
+  <section id="done" hidden>
+    <div aria-hidden="true">&#10003;</div>
+    <h1 role="status">Saved!</h1>
+    <p id="doneText"></p>
+    <button id="another" class="go" type="button">Add another</button>
+  </section>
+</main>
+
+<script>
+(function () {
+  var MAX_PHOTOS = 10, MAX_SIDE = 2000, PIN_KEY = 'receiptPin', TIMEOUT_MS = 90000;
+  var $ = function (id) { return document.getElementById(id); };
+  var photos = [];          // {type, data, url}
+  var reading = 0;          // photos still being prepared
+  var entryId = null;       // stays the same across retries so nothing is logged twice
+  var attempt = 0;
+  var okWithoutPhoto = false;
+  var pin = '';
+
+  // The phone may block storage; the app still works, he just re-enters the PIN.
+  function loadPin() { try { return localStorage.getItem(PIN_KEY) || ''; } catch (e) { return ''; } }
+  function storePin(value) {
+    try { value ? localStorage.setItem(PIN_KEY, value) : localStorage.removeItem(PIN_KEY); } catch (e) {}
+  }
+
+  function show(id) {
+    ['pinScreen', 'formScreen', 'done'].forEach(function (s) { $(s).hidden = s !== id; });
+    window.scrollTo(0, 0);
+  }
+  function say(text, info) {
+    $('message').textContent = text;
+    $('message').className = info ? 'message info' : 'message';
+  }
+  function today() {
+    var d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+  function newId() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  }
+
+  // ---- PIN ----
+  $('pinScreen').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var typed = $('pin').value.trim();
+    if (!typed) { $('pinMessage').textContent = 'Please enter your PIN.'; return; }
+    $('pinButton').disabled = true;
+    $('pinButton').textContent = 'Checking…';
+    $('pinMessage').textContent = '';
+    function finish(message) {
+      $('pinButton').disabled = false;
+      $('pinButton').textContent = 'Continue';
+      $('pinMessage').textContent = message;
+    }
+    google.script.run
+      .withSuccessHandler(function (result) {
+        finish(result.ok ? '' : result.message);
+        if (!result.ok) return;
+        pin = typed;
+        storePin(pin);
+        $('pin').value = '';
+        show('formScreen');
+      })
+      .withFailureHandler(function () { finish('Couldn\'t connect. Check your signal and try again.'); })
+      .checkPin(typed);
+  });
+
+  // ---- Photos ----
+  $('takePhoto').onclick = function () { $('camera').click(); };
+  $('choosePhotos').onclick = function () { $('library').click(); };
+  $('camera').onchange = $('library').onchange = function (event) {
+    var files = Array.prototype.slice.call(event.target.files);
+    event.target.value = '';
+    addPhotos(files);
+  };
+
+  function addPhotos(files) {
+    if (!files.length) return;
+    var room = MAX_PHOTOS - photos.length - reading;
+    var problem = files.length > room ? 'You can add up to ' + MAX_PHOTOS + ' photos per receipt.' : '';
+    files = files.slice(0, Math.max(room, 0));
+    reading += files.length;
+    if (files.length) say('Preparing photos…', true);
+    // One at a time keeps memory use low on phones.
+    files.reduce(function (chain, file) {
+      return chain.then(function () { return prepare(file); }).then(function (photo) {
+        photos.push(photo);
+      }, function () {
+        problem = 'One photo couldn\'t be read. Please try a different one.';
+      }).then(function () { reading--; drawPreviews(); });
+    }, Promise.resolve()).then(function () { if (!reading || problem) say(problem); });
+  }
+
+  // Shrinks a photo to a readable size so it uploads quickly.
+  function prepare(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        try {
+          var scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          var data = canvas.toDataURL('image/jpeg', 0.85);
+          URL.revokeObjectURL(url);
+          if (data.indexOf('data:image/jpeg') !== 0) throw new Error('no jpeg');
+          resolve({ type: 'image/jpeg', data: data.split(',')[1], url: data });
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
+      img.src = url;
+    });
+  }
+
+  function drawPreviews() {
+    $('previews').textContent = '';
+    photos.forEach(function (photo, i) {
+      var box = document.createElement('div'), img = document.createElement('img'), remove = document.createElement('button');
+      box.className = 'shot';
+      img.src = photo.url;
+      img.alt = 'Receipt photo ' + (i + 1);
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove photo ' + (i + 1));
+      remove.onclick = function () { photos.splice(photos.indexOf(photo), 1); drawPreviews(); };
+      box.appendChild(img);
+      box.appendChild(remove);
+      $('previews').appendChild(box);
+    });
+    okWithoutPhoto = false;
+  }
+
+  // ---- Save ----
+  // Accepts 12, 12.5, $1,234.50. Rejects anything ambiguous, like 12,50.
+  function readAmount() {
+    var raw = $('amount').value.replace(/[\s$]/g, '');
+    if (!/^(\d+|\d{1,3}(,\d{3})+)?(\.\d{0,2})?$/.test(raw)) return NaN;
+    var value = parseFloat(raw.replace(/,/g, ''));
+    return value > 0 && value < 10000000 ? value : NaN;
+  }
+
+  function firstProblem() {
+    var checks = [
+      ['expense', !$('expense').value.trim(), 'Please add an expense name.'],
+      ['business', !$('business').value.trim(), 'Please add a business name.'],
+      ['amount', isNaN(readAmount()), 'Please enter the amount, like 24.99.'],
+      ['date', !$('date').value, 'Please choose a date.']
+    ];
+    var first = null;
+    checks.forEach(function (c) {
+      $(c[0]).setAttribute('aria-invalid', String(c[1]));
+      if (c[1] && !first) first = c;
+    });
+    return first;
+  }
+
+  function busy(on) {
+    $('fields').disabled = on;
+    $('save').disabled = on;
+    $('save').textContent = on ? 'Saving…' : 'Save receipt';
+  }
+
+  $('formScreen').addEventListener('submit', function (event) {
+    event.preventDefault();
+    if ($('save').disabled) return;
+    if (reading) { say('Still preparing photos. One moment…', true); return; }
+    var problem = firstProblem();
+    if (problem) { say(problem[2]); $(problem[0]).focus(); return; }
+    if (!photos.length && !okWithoutPhoto) {
+      okWithoutPhoto = true;
+      say('No photo added. Tap Save again to save without one.');
+      return;
+    }
+
+    entryId = entryId || newId();
+    var thisId = entryId, thisAttempt = ++attempt;
+    var entry = {
+      id: thisId,
+      expense: $('expense').value.trim(),
+      business: $('business').value.trim(),
+      amount: readAmount(),
+      date: $('date').value,
+      notes: $('notes').value.trim(),
+      photos: photos.map(function (p) { return { type: p.type, data: p.data }; })
+    };
+    say('');
+    busy(true);
+
+    function failed(message) {
+      if (thisAttempt !== attempt || thisId !== entryId) return;
+      attempt++;
+      clearTimeout(timer);
+      busy(false);
+      say(message);
+    }
+    var timer = setTimeout(function () {
+      failed('This is taking too long. Check your signal and tap Save again. It won\'t be logged twice.');
+    }, TIMEOUT_MS);
+
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (result.ok) {
+          if (thisId !== entryId) return;   // already finished by another try
+          clearTimeout(timer);
+          attempt++;
+          $('doneText').textContent = result.duplicate
+            ? 'Your earlier try had already gone through. If you changed anything after it, let Joanne know.'
+            : entry.business + ' · $' + entry.amount.toFixed(2);
+          reset();
+          show('done');
+          return;
+        }
+        failed(result.message);
+        if (result.code === 'PIN') {        // PIN was changed; the form stays filled in
+          storePin('');
+          $('pinMessage').textContent = 'Please enter the current PIN. Your receipt is still here.';
+          show('pinScreen');
+        }
+      })
+      .withFailureHandler(function () {
+        failed('Couldn\'t save. Check your signal and try again. Nothing you entered is lost.');
+      })
+      .saveReceipt(pin, entry);
+  });
+
+  function reset() {
+    entryId = null;
+    photos = [];
+    drawPreviews();
+    ['expense', 'business', 'amount', 'notes'].forEach(function (id) { $(id).value = ''; });
+    $('date').value = today();
+    say('');
+    busy(false);
+  }
+  $('another').onclick = function () { $('date').value = today(); show('formScreen'); };
+
+  reset();
+  pin = loadPin();
+  if (pin) show('formScreen');
+})();
+</script>
+</body>
+</html>
