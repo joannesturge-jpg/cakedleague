@@ -40,3 +40,19 @@ larger repo — set the Vercel project's root directory accordingly), add the
 env vars above, then add both `cakedleagues.com` and `admin.cakedleagues.com`
 as domains on the project. Point GoDaddy's DNS at Vercel per their dashboard
 instructions once the domains are added.
+
+## Weekend Club (`/weekends`)
+
+A private shared calendar for one group of friends, separate from the leagues:
+its own look, its own name + 4-digit PIN login, and its own `Weekend*` tables.
+It needs no extra environment variables (sessions are signed with `JWT_SECRET`).
+
+- The **first person to sign up** starts the club and becomes its owner. After
+  that, new people need the invite link from the Profile tab.
+- The owner can reset a friend's PIN or remove someone. Five wrong PINs lock
+  that name for 15 minutes.
+- Screens are in `app/weekends`, server code in `lib/weekends` and
+  `app/api/weekends/route.ts`, fonts and Home Screen icons in
+  `public/weekend-club`.
+- The headline font is Rammetto One (free, SIL OFL). To use a licensed font
+  instead, replace `public/weekend-club/display.woff2`.
