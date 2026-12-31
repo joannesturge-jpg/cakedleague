@@ -27,15 +27,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     );
   }
 
-  // Set by middleware.ts for /weekends, which has its own look and login.
-  if (headers().get("x-weekends")) {
-    return (
-      <html lang="en">
-        <body>{children}</body>
-      </html>
-    );
-  }
-
   const user = await getCurrentUser();
 
   return (
